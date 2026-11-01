@@ -29,6 +29,8 @@
     <button data-kind="__fr" title="只看系列合集">系列</button>
   </div>
 
+  <button id="recBtn" class="btn rec" title="这周看什么">🎯 选片</button>
+
   <div class="sortbox">
     <select id="sortSel" class="mini-select" title="排序方式">
       <option value="added">最近添加</option>
@@ -206,6 +208,12 @@
         <span id="metaState" class="tag">—</span>
       </div>
       <p class="tip">存量条目需要联网补一次 TMDB 分级，青少年模式的过滤才更准确。只更新分级字段，不改动其它信息。</p>
+      <div class="row">
+        <label>孩子已看过</label>
+        <span id="seenState" class="tag">—</span>
+        <button class="btn ghost sm" id="seenClear">清空记录</button>
+      </div>
+      <p class="tip">孩子点过「看过了」的片子不会再出现在选片推荐里；同一系列记一部，整个系列都会跳过。</p>
       <div class="kids-policy" id="kidsPolicy"></div>
     </div>
   </section>
@@ -245,6 +253,18 @@
       <button class="btn ghost" id="modeSettings">打开设置</button>
       <button class="btn primary" id="logoutBtn">退出成人模式</button>
     </div>
+  </div>
+</dialog>
+
+<!-- 这周看什么 -->
+<dialog id="recDlg" class="dlg rec">
+  <button class="dlg-close" id="rClose">×</button>
+  <h2>这周看什么？</h2>
+  <p class="tip" id="recHint">挑一部吧，都是按适合的年龄段挑出来的。</p>
+  <div id="recList" class="rec-list"></div>
+  <div class="dlg-actions">
+    <button class="btn ghost" id="recMore">换一批</button>
+    <button class="btn ghost" id="recCloseBtn">下次再说</button>
   </div>
 </dialog>
 

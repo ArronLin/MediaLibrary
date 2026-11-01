@@ -15,7 +15,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import config, db, franchise, images, kids, paths, player, sync
+from . import config, db, franchise, images, kids, paths, player, recs, sync
 
 ROUTES = []  # type: List[Tuple[str, re.Pattern, Callable]]
 
@@ -330,6 +330,46 @@ def kids_backfill(h: Handler, m, q):
         return h.err("请先添加媒体库")
     res = sync.start_kid_meta_backfill(lib["id"])
     h.json(res, 202 if res.get("ok") else 409)
+
+
+@route("GET", r"/api/kids/recommend")
+def kids_recommend(h: Handler, m, q):
+    """给孩子挑片：只从青少年可见条目里挑，按年龄适配度打分。"""
+    lib = _active_lib()
+    if not lib:
+        return h.json({"ok": True, "week": recs.week_label(), "picks": [], "total": 0})
+    try:
+        n = int((q.get("n") or ["4"])[0])
+    except (TypeError, ValueError):
+        n = 4
+    n = max(3, min(8, n))
+    seed = (q.get("seed") or [""])[0] or None
+    items = _visible_briefs(lib["id"], "kid")
+    h.json({
+        "ok": True,
+        "week": recs.week_label(),
+        "picks": recs.pick(items, n=n, seed=seed, seen=recs.seen_ids()),
+        "total": len(items),
+    })
+
+
+@route("GET", r"/api/kids/seen")
+def kids_seen_list(h: Handler, m, q):
+    ids = recs.seen_ids()
+    h.json({"ok": True, "ids": sorted(ids), "count": len(ids)})
+
+
+@route("POST", r"/api/kids/seen")
+def kids_seen_set(h: Handler, m, q):
+    """标记「看过了」；看电影是孩子自己点，所以不要求成人模式。"""
+    b = h.body()
+    if b.get("clear"):
+        return h.json({"ok": True, "count": recs.clear_seen()})
+    ids = [int(i) for i in (b.get("ids") or []) if str(i).isdigit()]
+    if not ids:
+        return h.err("未选择条目")
+    seen = bool(b.get("seen", True))
+    h.json({"ok": True, "count": recs.set_seen(ids, seen), "seen": seen})
 
 
 @route("GET", r"/api/stats")

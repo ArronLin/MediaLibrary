@@ -15,7 +15,7 @@ const S = {
   selectMode: false, selected: new Set(),
   cfg: null, players: [], exclude: [], polling: null, reloadTimer: null,
   mode: 'kid', kidsPolicy: null, username: 'sysadmin',
-  passwordIsDefault: true, metaPending: 0,
+  passwordIsDefault: true, metaPending: 0, seen: new Set(),
 };
 
 function isAdult() { return S.mode === 'adult'; }
@@ -100,6 +100,11 @@ async function loadItems() {
   renderGenres();
   renderWall();
   renderStats();
+}
+
+async function loadSeen() {
+  const { data } = await api('/api/kids/seen');
+  S.seen = new Set((data.ids || []).map(Number));
 }
 
 /* ------------------------------------------------------------ 类型筛选条 */
@@ -276,12 +281,14 @@ function itemCard(it) {
     }
   }
   const sel = S.selected.has(it.id);
+  const seenTag = S.seen.has(it.id)
+    ? '<div class="tagkind seen" title="已标记为看过">✓ 已看</div>' : '';
   const sub = [it.year || '', (it.genres || []).slice(0, 2).join('/')].filter(Boolean).join(' · ');
   return `<article class="card${sel ? ' selected' : ''}${it.status === 'unidentified' ? ' unid' : ''}${adult && it.blocked ? ' kidblocked' : ''}"
       data-id="${it.id}" tabindex="0">
     <div class="poster"><img loading="lazy" decoding="async" src="${esc(it.poster)}"
       alt="${esc(it.title)}" onerror="this.onerror=null;this.src='/api/placeholder?title=${encodeURIComponent(it.title)}'"></div>
-    ${rating}${tag}${kidTag}
+    ${rating}${tag}${seenTag}${kidTag}
     ${adult ? `<div class="chk${sel ? ' on' : ''}" data-chk="${it.id}"></div>` : ''}
     ${adult ? `<button class="del" data-del="${it.id}" title="从媒体库移除">🗑</button>` : ''}
     <div class="card-foot"><h3 title="${esc(it.title)}">${esc(it.title)}</h3><p>${esc(sub)}</p></div>
@@ -366,6 +373,7 @@ async function openDetail(id) {
   if (it.kind === 'series') chips.push(`<span class="chip">共 ${it.files.filter(f => f.episode).length} 集</span>`);
   (it.genres || []).forEach(g => chips.push(`<span class="chip">${esc(g)}</span>`));
   if (it.status === 'unidentified') chips.push('<span class="chip" style="color:#ffb4b4">未识别</span>');
+  if (S.seen.has(it.id)) chips.push('<span class="chip seen">✓ 已看过</span>');
 
   const heroBg = it.backdrop
     ? `style="background-image:url('${esc(it.backdrop)}')"`
@@ -424,6 +432,8 @@ async function openDetail(id) {
             <button class="btn ghost" id="dBlock">${it.blocked ? '取消屏蔽' : '屏蔽'}</button>`;
   const allowBtn = adult && (it.allowed || (it.kid_reasons || []).length)
     ? `<button class="btn ghost" id="dAllow">${it.allowed ? '取消放行' : '放行'}</button>` : '';
+  const seenBtn =
+    `<button class="btn ghost" id="dSeen" title="标记后不再出现在「这周看什么」推荐里">${S.seen.has(it.id) ? '取消已看' : '✓ 标记已看'}</button>`;
   const kidInfo = adult && (it.kid_reasons || []).length
     ? `<span class="kid-reasons">青少年模式：${esc(it.kid_reasons.join('；'))}</span>` : '';
 
@@ -442,6 +452,7 @@ async function openDetail(id) {
             <button class="btn primary" data-play="${(eps[0] || (it.files || [])[0] || {}).id || ''}">▶ 播放</button>
             ${kidActions}
             ${allowBtn}
+            ${seenBtn}
           </div>
           ${kidInfo}
         </div>
@@ -464,6 +475,16 @@ async function openDetail(id) {
 
   const play = (fileId) => playItem(it.id, fileId);
   $$('[data-play]', dlg).forEach(b => b.onclick = () => play(b.dataset.play));
+  $('#dSeen').onclick = async () => {
+    const mark = !S.seen.has(it.id);
+    const { data } = await api('/api/kids/seen',
+      { method: 'POST', body: { ids: [it.id], seen: mark } });
+    if (!data.ok) return toast(data.message || '操作失败', 'err');
+    if (mark) S.seen.add(it.id); else S.seen.delete(it.id);
+    toast(mark ? '已标记为看过，不会再出现在选片推荐里' : '已取消「看过」标记', 'ok');
+    await loadItems();
+    setTimeout(() => openDetail(it.id), 250);
+  };
   if (!adult) return;
 
   $('#dRefresh').onclick = async () => {
@@ -527,10 +548,11 @@ function frMemberCard(m) {
     .filter(Boolean).join(' · ');
   const tag = m.kind === 'series'
     ? `<div class="tagkind ep">剧集${m.ep_count ? ' ' + m.ep_count : ''}</div>` : '';
+  const seenTag = S.seen.has(m.id) ? '<div class="tagkind seen" title="已标记为看过">✓ 已看</div>' : '';
   return `<article class="card" data-fr-item="${m.id}" tabindex="0">
       <div class="poster"><img loading="lazy" decoding="async" src="${esc(m.poster)}"
         alt="${esc(m.title)}" onerror="this.onerror=null;this.src='/api/placeholder?title=${encodeURIComponent(m.title)}'"></div>
-      ${m.rating ? `<div class="badge">${m.rating.toFixed(1)}</div>` : ''}${tag}
+      ${m.rating ? `<div class="badge">${m.rating.toFixed(1)}</div>` : ''}${tag}${seenTag}
       <div class="card-foot"><h3 title="${esc(m.title)}">${esc(m.title)}</h3><p>${esc(sub)}</p></div>
     </article>`;
 }
@@ -824,6 +846,16 @@ async function batchKidFlag(kind, value) {
   toast(`${label} ${data.count} 个条目`, 'ok');
 }
 
+async function refreshSeenState() {
+  const el = $('#seenState');
+  if (!el) return;
+  const { data } = await api('/api/kids/seen');
+  if (!data.ok) return;
+  S.seen = new Set((data.ids || []).map(Number));
+  el.textContent = data.count ? `已记 ${data.count} 部` : '暂无记录';
+  el.className = 'tag' + (data.count ? ' ok' : '');
+}
+
 function renderKidsSettings() {
   const pol = S.kidsPolicy || {};
   $('#pwTip').innerHTML = S.passwordIsDefault
@@ -838,6 +870,7 @@ function renderKidsSettings() {
      <div class="kids-chips"><b>屏蔽分级</b>${list(pol.blocked_certifications)}</div>
      <div class="kids-chips"><b>标题敏感词</b>${list(pol.blocked_title_keywords)}</div>
      <p class="tip">当前为「标准」过滤档。需要更严格或更宽松时，可修改 config.json 的 <code>kids</code> 段。</p>`;
+  refreshSeenState();
 }
 
 /* ------------------------------------------------------------------ 设置 */
@@ -1125,6 +1158,15 @@ function bind() {
     toast(`开始补全 ${data.total} 条分级信息`);
   });
 
+  $('#seenClear').addEventListener('click', async () => {
+    const { data } = await api('/api/kids/seen', { method: 'POST', body: { clear: true } });
+    if (data.ok) {
+      await refreshSeenState();
+      renderWall();
+      toast('已清空「看过了」记录', 'ok');
+    }
+  });
+
   $('#emptyAction').addEventListener('click', () => {
     if (S.items.length) {
       S.q = ''; S.kind = ''; S.unidOnly = false; S.genre = '';
@@ -1202,12 +1244,72 @@ function bind() {
     else toast(data.message || '保存失败', 'err');
   });
 
+  $('#recBtn').addEventListener('click', () => openRecs(false));
+  $('#recMore').addEventListener('click', () => loadRecs(true));
+  $('#recCloseBtn').addEventListener('click', () => $('#recDlg').close());
+  $('#rClose').addEventListener('click', () => $('#recDlg').close());
+  $('#recList').addEventListener('click', async (e) => {
+    const seenBtn = e.target.closest('[data-seen]');
+    if (seenBtn) {
+      const id = Number(seenBtn.dataset.seen);
+      const { data } = await api('/api/kids/seen', { method: 'POST', body: { ids: [id], seen: true } });
+      if (data.ok) {
+        toast('记下了，以后不再推荐', 'ok');
+        S.seen.add(id);
+        renderWall();
+        await loadRecs(false);
+      }
+      return;
+    }
+    const el = e.target.closest('[data-rec]');
+    if (!el) return;
+    $('#recDlg').close();
+    openDetail(Number(el.dataset.rec));
+  });
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && S.selectMode) toggleSelectMode(false);
     if (e.key === '/' && document.activeElement.tagName !== 'INPUT') {
       e.preventDefault(); $('#search').focus();
     }
   });
+}
+
+/* ----------------------------------------------------------- 这周看什么 */
+async function openRecs(refresh) {
+  const dlg = $('#recDlg');
+  if (!dlg.open) dlg.showModal();
+  await loadRecs(refresh);
+}
+
+async function loadRecs(refresh) {
+  $('#recList').innerHTML = '<p class="rec-empty">正在挑片…</p>';
+  const seed = refresh ? String(Math.floor(Math.random() * 1e9)) : '';
+  const { data } = await api('/api/kids/recommend?n=4' + (seed ? '&seed=' + seed : ''));
+  if (!data.ok) {
+    $('#recList').innerHTML = '<p class="rec-empty">暂时挑不出来，稍后再试。</p>';
+    return;
+  }
+  $('#recHint').textContent = `${data.week} · 从 ${data.total} 部片子里挑了下面几部，看中哪部就点它`;
+  const picks = data.picks || [];
+  if (!picks.length) {
+    $('#recList').innerHTML = '<p class="rec-empty">库里的片子还不够，让家长先更新一次吧。</p>';
+    return;
+  }
+  $('#recList').innerHTML = picks.map(p => {
+    const sub = [p.year || '', p.kind === 'series' ? '剧集' : '电影'].filter(Boolean).join(' · ');
+    const reasons = (p.reasons || []).map(r => `<span class="chip">${esc(r)}</span>`).join('');
+    return `<article class="rec-item" data-rec="${p.id}">
+      <div class="rec-poster"><img loading="lazy" decoding="async" src="${esc(p.poster)}" alt="${esc(p.title)}"
+        onerror="this.onerror=null;this.src='/api/placeholder?title=${encodeURIComponent(p.title)}'"></div>
+      <div class="rec-meta">
+        <h3 title="${esc(p.title)}">${esc(p.title)}</h3>
+        <p>${esc(sub)}</p>
+        <div class="chips">${reasons}</div>
+        <button class="rec-seen" data-seen="${p.id}" title="看过了，不再推荐">✓ 看过了</button>
+      </div>
+    </article>`;
+  }).join('');
 }
 
 /* ------------------------------------------------------------------ 启动 */
@@ -1217,6 +1319,7 @@ async function init() {
   const def = (mode && mode.default_sort) || 'added';
   if (SORT_DEFAULT_DIR[def]) S.sort = def;
   S.dir = SORT_DEFAULT_DIR[S.sort];
+  await loadSeen();
   await loadLibraries();
   await loadItems();
   $('#sortSel').value = S.sort;
