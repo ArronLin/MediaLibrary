@@ -15,7 +15,7 @@ const S = {
   selectMode: false, selected: new Set(),
   cfg: null, players: [], exclude: [], polling: null, reloadTimer: null,
   mode: 'kid', kidsPolicy: null, username: 'sysadmin',
-  passwordIsDefault: true, metaPending: 0, seen: new Set(),
+  passwordIsDefault: true, metaPending: 0, seen: new Set(), hideSeen: false,
 };
 
 function isAdult() { return S.mode === 'adult'; }
@@ -155,6 +155,7 @@ function renderSortDir() {
 function visibleEntries() {
   let arr = S.items.slice();
   if (S.unidOnly) arr = arr.filter(i => i.status === 'unidentified');
+  if (S.hideSeen) arr = arr.filter(i => !S.seen.has(i.id));
   if (S.kind && S.kind !== '__fr') arr = arr.filter(i => i.kind === S.kind);
   if (S.genre) arr = arr.filter(i => (i.genres || []).includes(S.genre));
   if (S.q) {
@@ -1245,6 +1246,10 @@ function bind() {
   });
 
   $('#recBtn').addEventListener('click', () => openRecs(false));
+  $('#hideSeen').addEventListener('change', (e) => {
+    S.hideSeen = e.target.checked;
+    renderWall();
+  });
   $('#recMore').addEventListener('click', () => loadRecs(true));
   $('#recCloseBtn').addEventListener('click', () => $('#recDlg').close());
   $('#rClose').addEventListener('click', () => $('#recDlg').close());
