@@ -765,6 +765,11 @@ def files_for_item(item_id: int) -> List[Dict[str, Any]]:
         "ORDER BY season, episode, ord, rel_path", (item_id,))]
 
 
+def files_in_library(library_id: int) -> List[Dict[str, Any]]:
+    return [dict(r) for r in rows(
+        "SELECT * FROM media_file WHERE library_id=? AND missing=0", (library_id,))]
+
+
 def file_by_id(file_id: int) -> Optional[Dict[str, Any]]:
     r = row("SELECT * FROM media_file WHERE id=?", (file_id,))
     return dict(r) if r else None

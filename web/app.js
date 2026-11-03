@@ -466,6 +466,7 @@ async function openDetail(id) {
       ${epHtml}
       ${fileHtml}
       <div class="d-actions">
+        ${adult ? '<button class="btn danger" id="dDelete">删除影片（含文件）</button>' : ''}
         ${adult ? '<button class="btn danger" id="dRemove">从媒体库移除</button>' : ''}
         ${it.tmdb_id && adult ? `<span style="color:var(--muted-2);font-size:11.5px;align-self:center">TMDB #${it.tmdb_id}${it.locked ? ' · 已锁定' : ''}</span>` : ''}
       </div>
@@ -540,6 +541,10 @@ async function openDetail(id) {
   $('#dRemove').onclick = () => {
     dlg.close();
     confirmRemove([it.id], [it.title]);
+  };
+  $('#dDelete').onclick = () => {
+    dlg.close();
+    confirmDelete([it.id], [it.title]);
   };
 }
 
@@ -643,6 +648,7 @@ function confirmRemove(ids, titles) {
     `<p><b>只会删除媒体库中的记录，磁盘上的视频文件不会被删除。</b></p>
      <ul>${shown}${more}</ul>
      <p>移除后它们不会再出现在海报墙，也不会被下次扫描重新加入（已写入屏蔽名单）。可在「设置 → 已移除的条目」中恢复。</p>`;
+  $('#cOk').textContent = '确认';
   dlg.showModal();
   $('#cOk').onclick = async () => {
     dlg.close();
@@ -658,6 +664,35 @@ function confirmRemove(ids, titles) {
   $('#cCancel').onclick = () => dlg.close();
 }
 
+function confirmDelete(ids, titles) {
+  const dlg = $('#confirmDlg');
+  const shown = titles.slice(0, 5).map(t => `<li>${esc(t)}</li>`).join('');
+  const more = titles.length > 5 ? `<li>…等 ${titles.length} 项</li>` : '';
+  $('#cTitle').textContent = `永久删除 ${ids.length} 部影片？`;
+  $('#cBody').innerHTML =
+    `<p><b style="color:#ff7b7b">会删除磁盘上的视频文件，影片独占的文件夹会连同字幕、海报、NFO 一并删除，无法恢复。</b></p>
+     <ul>${shown}${more}</ul>
+     <p>如果该文件夹里还有其它影片，则只删除本片的视频文件，文件夹保留。</p>`;
+  const ok = $('#cOk');
+  ok.textContent = '永久删除';
+  dlg.showModal();
+  ok.onclick = async () => {
+    dlg.close();
+    const { data } = await api('/api/items/delete', { method: 'POST', body: { ids } });
+    if (!data.ok) return toast(data.message || '删除失败', 'err');
+    S.selected.clear();
+    updateSelBar();
+    await loadItems();
+    await loadLibraries();
+    if ((data.failed || []).length) {
+      const f = data.failed[0];
+      toast(`已删除 ${data.deleted} 部，${data.failed.length} 部失败：${f.title ? '《' + f.title + '》' : ''}${f.error}`, 'err');
+    } else {
+      toast(`已删除 ${data.deleted} 部影片`, 'ok');
+    }
+  };
+  $('#cCancel').onclick = () => dlg.close();
+}
 /* ------------------------------------------------------------------ 多选 */
 function toggleSelectMode(on) {
   if (on && !isAdult()) { toast('请先进入成人模式', 'err'); return; }
@@ -1075,6 +1110,12 @@ function bind() {
     const ids = Array.from(S.selected);
     const titles = ids.map(id => (S.items.find(i => i.id === id) || {}).title || id);
     confirmRemove(ids, titles);
+  });
+  $('#selDelete').addEventListener('click', () => {
+    if (!S.selected.size) return toast('还没有选择条目', 'err');
+    const ids = Array.from(S.selected);
+    const titles = ids.map(id => (S.items.find(i => i.id === id) || {}).title || id);
+    confirmDelete(ids, titles);
   });
   $('#selBlock').addEventListener('click', () => batchKidFlag('block', true));
   $('#selUnblock').addEventListener('click', () => batchKidFlag('block', false));

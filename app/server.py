@@ -8,6 +8,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import socket
 import sys
 import threading
@@ -684,6 +685,121 @@ def play_item(h: Handler, m, q):
 
     res = player.play(abs_path, cfg)
     return h.json(dict(res, path=abs_path), 200 if res.get("ok") else 500)
+
+
+def _abs_in_root(root_abs: str, rel_path: str) -> Optional[str]:
+    """把库内相对路径解析为绝对路径；越界（..、绝对路径）返回 None。"""
+    try:
+        root_abs = os.path.abspath(root_abs)
+        p = os.path.abspath(paths.join_rel(root_abs, rel_path))
+        # 不用 commonpath：Python 3.14 把 \\\\server\\share 当成盘符，
+        # 对 UNC 库根会误判为「绝对/相对混合」而抛 ValueError。
+        root_key = os.path.normcase(root_abs).rstrip("\\/")
+        key = os.path.normcase(p)
+        if key == root_key or not key.startswith(root_key + os.sep):
+            return None
+    except (ValueError, OSError):
+        return None
+    return p
+
+
+def _delete_files_of_items(lib, ids):
+    """删除条目对应的磁盘内容。
+
+    整部影片独占的目录整目录删除（含字幕/海报/NFO）；与其它影片共享目录时
+    只删视频文件，目录保留。被「已移除」列表占用过的目录也不整删。
+    返回 (成功 id 列表, 删除文件数, 失败列表)。
+    """
+    root_abs = os.path.abspath(lib.get("root_path") or "")
+    norm_root = os.path.normcase(root_abs)
+    by_item = {}
+    for f in db.files_in_library(lib["id"]):
+        p = _abs_in_root(root_abs, f["rel_path"])
+        if p:
+            by_item.setdefault(f["item_id"], []).append(p)
+
+    # 目录（含所有祖先）里出现过哪些条目的视频，用于判断是否被本片独占
+    dir_items = {}
+    for iid, ps in by_item.items():
+        for p in ps:
+            d = os.path.dirname(p)
+            while os.path.normcase(d) != norm_root:
+                dir_items.setdefault(os.path.normcase(d), set()).add(iid)
+                nd = os.path.dirname(d)
+                if nd == d:
+                    break
+                d = nd
+
+    ignored = []
+    for ig in db.list_ignored(lib["id"]):
+        p = _abs_in_root(root_abs, ig.get("rel_path") or "")
+        if p:
+            ignored.append(os.path.normcase(p))
+
+    def top_dir(iid):
+        """本片能独占的最高目录；共享目录返回 None。"""
+        best = None
+        for p in by_item.get(iid, []):
+            d = os.path.dirname(p)
+            while os.path.normcase(d) != norm_root:
+                key = os.path.normcase(d)
+                if dir_items.get(key) != {iid}:
+                    break
+                if any(ip.startswith(key + os.sep) for ip in ignored):
+                    break
+                best = d
+                nd = os.path.dirname(d)
+                if nd == d:
+                    break
+                d = nd
+        return best
+
+    deleted, failed, count = [], [], 0
+    titles = {iid: (db.get_item(iid) or {}).get("title") or str(iid) for iid in ids}
+    for iid in ids:
+        ps = by_item.get(iid)
+        if not ps:
+            failed.append({"id": iid, "title": titles[iid], "error": "没有可删除的视频文件"})
+            continue
+        top = top_dir(iid)
+        try:
+            if top and not os.path.islink(top):
+                shutil.rmtree(paths.long_path(top))
+                # 同一部片若有文件散落在独占目录之外，一并删掉
+                for p in ps:
+                    if os.path.exists(paths.long_path(p)):
+                        os.remove(paths.long_path(p))
+                count += len(ps)
+            else:
+                for p in ps:
+                    if os.path.exists(paths.long_path(p)):
+                        os.remove(paths.long_path(p))
+                        count += 1
+        except OSError as e:
+            failed.append({"id": iid, "title": titles[iid], "error": str(e)})
+        else:
+            deleted.append(iid)
+    return deleted, count, failed
+
+
+@route("POST", r"/api/items/delete")
+@adult_only
+def delete_items(h: Handler, m, q):
+    b = h.body()
+    ids = [int(i) for i in (b.get("ids") or []) if str(i).isdigit()]
+    if not ids:
+        return h.err("未选择条目")
+    lib = _active_lib()
+    if not lib:
+        return h.err("未选择媒体库")
+    root_abs = os.path.abspath(lib.get("root_path") or "")
+    if not os.path.isdir(root_abs):
+        return h.err("媒体库根目录不可用", 500)
+    deleted, files, failed = _delete_files_of_items(lib, ids)
+    if deleted:
+        db.delete_items(deleted)
+        sync.publish({"type": "item_updated", "ids": deleted})
+    h.json({"ok": True, "deleted": len(deleted), "files": files, "failed": failed})
 
 
 @route("POST", r"/api/items/remove")
